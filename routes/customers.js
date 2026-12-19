@@ -2,6 +2,7 @@ var express = require('express');
 var store = require('../lib/store');
 var ledger = require('../lib/ledger');
 
+var attempt = require('../lib/attempt');
 var router = express.Router();
 
 router.get('/customers', function (req, res) {
@@ -15,6 +16,8 @@ router.get('/customers', function (req, res) {
 router.post('/customers/:id/settle', function (req, res) {
   var db = store.read();
   var body = req.body || {};
+  var request = attempt(req, res, db.settlements, db.customers);
+  if (!request) return;
 
   // Pass amount directly from request payload
   var result = ledger.recordSettlement(
@@ -34,6 +37,7 @@ router.post('/customers/:id/settle', function (req, res) {
     'KHATA_SETTLEMENT',
     result.customer.name + ' settled ₹' + body.amount + ' via ' + (body.mode || 'upi').toUpperCase()
   );
+  request.save(result.settlement);
   store.write(db);
 
   res.status(201).json(result);
