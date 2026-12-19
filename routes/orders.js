@@ -6,6 +6,7 @@ var coupons = require('../lib/coupons');
 var orders = require('../lib/orders');
 var ledger = require('../lib/ledger');
 
+var attempt = require('../lib/attempt');
 var router = express.Router();
 
 router.get('/orders', function (req, res) {
@@ -29,30 +30,14 @@ router.get('/orders/:id', function (req, res) {
 router.post('/orders', function (req, res) {
   var db = store.read();
   var body = req.body || {};
-  var items = [];
-
-  if (!body.items || !body.items.length) {
-    return res.status(400).json({ error: 'Pick at least one item to place an order' });
+  var request = attempt(req, res, db.orders);
+  if (!request) return;
+  if (body.status !== undefined && !['completed', 'pending'].includes(body.status)) {
+    return res.status(400).json({ error: 'Invalid initial order status' });
   }
-
-  for (var i = 0; i < body.items.length; i++) {
-    var p = inventory.find(db.products, body.items[i].id);
-    if (!p) {
-      return res.status(400).json({ error: 'Unknown product ID ' + body.items[i].id });
-    }
-    var q = parseInt(body.items[i].qty, 10);
-    if (!q || q < 1) q = 1;
-
-    // Note: hsn is stored on line items; tax slab is resolved via lib/tax.js
-    items.push({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      hsn: p.hsn,
-      price: p.price,
-      qty: q
-    });
-  }
+  var result = pricing.resolveItems(db.products, body.items);
+  if (result.error) return res.status(400).json(result);
+  var items = result.items;
 
   var stock = inventory.check(db.products, items);
   if (!stock.ok) {
@@ -106,6 +91,7 @@ router.post('/orders', function (req, res) {
   });
 
   store.appendAudit(db, 'ORDER_CREATED', 'Order #' + order.id + ' (' + customerName + ') ₹' + order.total.toFixed(2));
+  request.save(order);
   store.write(db);
 
   res.status(201).json(order);
@@ -124,6 +110,19 @@ router.post('/orders/:id/cancel', function (req, res) {
   store.write(db);
 
   res.json(result.order);
+});
+
+router.post('/orders/:id/dispatch', function (req, res) {
+  var db = store.read();
+  var order = orders.get(db, req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (order.status !== 'pending') {
+    return res.status(409).json({ error: 'Only pending orders can be dispatched' });
+  }
+  order.status = 'completed';
+  store.appendAudit(db, 'ORDER_DISPATCHED', 'Order #' + order.id + ' dispatched');
+  store.write(db);
+  res.json(order);
 });
 
 module.exports = router;

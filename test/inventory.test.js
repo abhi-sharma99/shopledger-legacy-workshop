@@ -42,3 +42,15 @@ test('repeated lines cannot sell the last unit twice', function () {
   var items = [{ id: 1, qty: 1 }, { id: 1, qty: 1 }];
   assert.equal(inventory.check(products, items).ok, false);
 });
+
+test('ten thousand duplicate lines respect held stock and cancel exactly', () => {
+  const products = [{id:1,stock:10003,reserved:3}];
+  const lines = Array.from({length:10000},()=>({id:1,qty:1}));
+  assert.equal(inventory.check(products,lines).ok,true);
+  assert.equal(inventory.check(products,lines.concat(lines[0])).ok,false);
+  inventory.reserve(products,lines);
+  assert.equal(products[0].stock,3);
+  inventory.release(products,lines);
+  assert.deepEqual(products,[{id:1,stock:10003,reserved:3}]);
+  assert.equal(inventory.getSellableStock({stock:1,reserved:2}),0);
+});
